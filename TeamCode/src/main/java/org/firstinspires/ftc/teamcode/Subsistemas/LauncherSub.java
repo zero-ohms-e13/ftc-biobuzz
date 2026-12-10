@@ -58,7 +58,7 @@ public class LauncherSub extends SubsystemBase {
     private double currentTicksPerSec = 0.0; // Velocidad real medida del flywheel
     private double targetTicksPerSec = 0.0; // Velocidad objetivo
     private double lastDistanceCm = 0.0; // Distancia al objetivo en cm (solo telemetria)
-    private int Voltios_fijos = 12;
+    private int Voltios_fijos = 13;
     private double Voltios_act = 0;
 
     public LauncherSub(HardwareMap hm, String shooterMotor1, String shooterMotor2) {
