@@ -37,7 +37,7 @@ public class GoalSelectorSub extends SubsystemBase {
     public static double RED_GOAL_1_X = 84.576, RED_GOAL_1_Y = 53.9683;
     public static double RED_GOAL_2_X = 84.576, RED_GOAL_2_Y = 91.1567;
 
-    public static boolean RED_MIRRORS_BLUE = true; // true: los rojos se calculan reflejando los azules
+    public static boolean RED_MIRRORS_BLUE = false; // true: los rojos se calculan reflejando los azules
     public static double FIELD_SIZE = 141.5; // Tamano del campo en Pedro (pulgadas)
 
     public static double SWITCH_MARGIN_INCHES = 6; // Cuanto mas cerca debe estar el otro punto para cambiar
