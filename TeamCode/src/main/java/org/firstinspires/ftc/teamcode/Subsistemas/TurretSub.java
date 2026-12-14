@@ -15,22 +15,36 @@ import com.seattlesolvers.solverslib.util.MathUtils; // clamp
 // Que hace el PIDF aqui:
 //   error = objetivo - medido
 //   salida = kP*error + kI*(suma de errores) + kD*(cambio del error) + kF*objetivo
-// Se crea como PIDFController(kP, 0, 0, 0), o sea kI = kD = kF = 0, asi que solo queda:
-//   potencia = kP * (ticksObjetivo - ticksActuales)
-// Es un controlador proporcional: mientras mas lejos esta la torreta, mas potencia recibe.
-// Ejemplo con kP = 0.015: error de 10 ticks -> potencia 0.15.
+// Se crea como PIDFController(kP, 0, 0, 0), o sea kI = kD = kF = 0, asi que queda:
+//   potencia = kP * (ticksObjetivo - ticksActuales) + kS * signo(error)
+// kP: mientras mas lejos esta la torreta, mas potencia recibe.
+// kS: empujon minimo para vencer la friccion cuando el error es chico
+//     (sin el, la torreta se queda corta y el motor solo zumba).
+// Ejemplo con kP = 0.015 y kS = 0.03: error de 10 ticks -> 0.15 + 0.03 = 0.18.
+//
+// COMO CALIBRAR (con TEST_MODE = true en Panels):
+//   1) kS: kP = 0, kS = 0, TEST_ANGLE = 90. Subir kS de 0.01 en 0.01 hasta que la torreta
+//      empiece a moverse lento. Dejar kS en ~80% de ese valor.
+//   2) kP: con ese kS, empezar en 0.005 y cambiar TEST_ANGLE entre 0 y 90.
+//      Lenta -> subir kP. Se pasa o tiembla -> bajar kP.
+//   3) Al terminar: TEST_MODE = false y probar el autoapuntado manejando.
 @Configurable
 public class TurretSub extends SubsystemBase {
 
-    public static double turretKP = 0.015; // kP: potencia por cada tick de error
+    public static double turretKP = 0.015; // kP: potencia por cada tick de error (sugerido con 312 RPM y 80/20: ~0.0098)
+    public static double turretKS = 0.0;   // kS: potencia minima contra la friccion (empieza en 0 y sube de 0.01 en 0.01)
+
+    // ---------- Modo de prueba para calibrar ----------
+    public static boolean TEST_MODE = false; // true = ignora el autoapuntado y va a TEST_ANGLE
+    public static double TEST_ANGLE = 0.0;   // Angulo de prueba en grados (cambiar entre 0 y 90 desde Panels)
 
     // ticksPorVueltaTorreta = ticksEncoder * reduccionCaja * reduccionExterna
-    // Con estos valores: 28 * 10.4329 * 4.8 = 1402.2 ticks por vuelta (3.895 ticks por grado)
+    // goBILDA 312 RPM (19.2032) y engranes 80/20 (4.0): 28 * 19.2032 * 4.0 = 2150.8 ticks por vuelta (5.975 ticks por grado)
     public static double motorEncoderTicksPerRev = 28.0;
-    public static double motorGearboxRatio = 10.43290;
-    public static double turretExternalGearRatio = 4.8;
+    public static double motorGearboxRatio = 19.2032;
+    public static double turretExternalGearRatio = 4.0;
 
-    public static double turretMaxPower = 0.50; // Potencia maxima permitida en cualquier direccion
+    public static double turretMaxPower = 0.8; // Potencia maxima permitida en cualquier direccion
     public static double turretToleranceTicks = 2.0; // Si el error es menor a esto, la potencia se pone en 0
     public static double turretMinAngle = -141; // Tope fisico negativo en grados
     public static double turretMaxAngle = 155; // Tope fisico positivo en grados
@@ -69,19 +83,25 @@ public class TurretSub extends SubsystemBase {
             return;
         }
 
+        if (TEST_MODE) requestedAngle = TEST_ANGLE; // Modo calibracion: ignora el comando y usa el angulo de prueba
+
         // Elegir la vuelta valida mas cercana (angulo, angulo+360 o angulo-360)
         targetAngle = findBestTurretTarget(requestedAngle, currentAngle);
         targetTicks = degreesToTicks(targetAngle); // ticks = grados * ticksPorVuelta / 360
 
+        errorTicks = targetTicks - currentTicks; // Error actual en ticks
+
         // Control proporcional con el PIDF (TU CONTROL ORIGINAL)
         turretController.setP(turretKP); // Actualiza kP cada ciclo (ajustable en vivo)
         turretPower = turretController.calculate(currentTicks, targetTicks); // potencia = kP * (targetTicks - currentTicks)
-        turretPower = MathUtils.clamp(turretPower, -turretMaxPower, turretMaxPower); // Limita la potencia
 
-        errorTicks = targetTicks - currentTicks; // Error actual en ticks
         if (Math.abs(errorTicks) <= turretToleranceTicks) { // Si el error es muy pequeno...
             turretPower = 0.0; // ...no se mueve (evita vibrar alrededor del objetivo)
+        } else {
+            turretPower += turretKS * Math.signum(errorTicks); // kS: empujon hacia el objetivo contra la friccion
         }
+
+        turretPower = MathUtils.clamp(turretPower, -turretMaxPower, turretMaxPower); // Limita la potencia
 
         // Limites de software
         if (currentAngle <= turretMinAngle && turretPower < 0) turretPower = 0.0; // Tope negativo

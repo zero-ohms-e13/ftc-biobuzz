@@ -30,17 +30,17 @@ public class GoalSelectorSub extends SubsystemBase {
     public enum Alliance { RED, BLUE } // Las dos alianzas posibles
 
     // Puntos AZULES (pulgadas, sistema de Pedro). VALORES DE EJEMPLO: midelos en el campo.
-    public static double BLUE_GOAL_1_X = 57.5154, BLUE_GOAL_1_Y = 53.9683;
-    public static double BLUE_GOAL_2_X = 57.5154, BLUE_GOAL_2_Y = 91.1567;
+    public static double BLUE_GOAL_1_X = 56.924, BLUE_GOAL_1_Y = 53.9683;
+    public static double BLUE_GOAL_2_X = 56.924, BLUE_GOAL_2_Y = 91.1567;
 
     // Puntos ROJOS. Solo se usan si RED_MIRRORS_BLUE = false. VALORES DE EJEMPLO.
-    public static double RED_GOAL_1_X = 84.576, RED_GOAL_1_Y = 53.9683;
+    public static double RED_GOAL_1_X = 83.98, RED_GOAL_1_Y = 53.9683;
     public static double RED_GOAL_2_X = 84.576, RED_GOAL_2_Y = 91.1567;
 
     public static boolean RED_MIRRORS_BLUE = false; // true: los rojos se calculan reflejando los azules
     public static double FIELD_SIZE = 141.5; // Tamano del campo en Pedro (pulgadas)
 
-    public static double SWITCH_MARGIN_INCHES = 6; // Cuanto mas cerca debe estar el otro punto para cambiar
+    public static double SWITCH_MARGIN_INCHES = 5; // Cuanto mas cerca debe estar el otro punto para cambiar
 
     private final Supplier<Pose> poseSupplier; // De aqui se lee la pose (drive::getPose)
     private Alliance alliance; // Alianza actual
