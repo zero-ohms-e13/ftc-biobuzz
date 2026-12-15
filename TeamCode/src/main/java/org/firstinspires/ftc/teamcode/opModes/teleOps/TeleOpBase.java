@@ -3,119 +3,113 @@ package org.firstinspires.ftc.teamcode.opModes.teleOps; // Carpeta donde vive es
 import com.bylazar.configurables.annotations.Configurable; // Variables static editables desde el panel
 import com.pedropathing.follower.Follower; // Follower de Pedro
 import com.pedropathing.math.Pose; // x, y, heading
-import com.qualcomm.hardware.lynx.LynxModule; // Hubs (bulk caching)
-import com.seattlesolvers.solverslib.command.CommandOpMode; // OpMode con scheduler de SolversLib
+import com.qualcomm.hardware.lynx.LynxModule; // Bulk caching
+import com.seattlesolvers.solverslib.command.CommandOpMode; // OpMode con scheduler
 import com.seattlesolvers.solverslib.command.InstantCommand; // Accion de una sola vez
-import com.seattlesolvers.solverslib.command.RunCommand; // Accion repetida cada ciclo
+import com.seattlesolvers.solverslib.command.RunCommand; // Accion que corre cada ciclo
+import com.seattlesolvers.solverslib.command.button.Trigger; // Evento cuando algo cambia de false a true
 import com.seattlesolvers.solverslib.gamepad.GamepadEx; // Gamepad mejorado
 import com.seattlesolvers.solverslib.gamepad.GamepadKeys; // Nombres de botones
 
 import org.firstinspires.ftc.teamcode.Comandos.AimTurretCommand;
+import org.firstinspires.ftc.teamcode.Comandos.HoodTrackCommand;
 import org.firstinspires.ftc.teamcode.Comandos.LauncherCommands;
 import org.firstinspires.ftc.teamcode.Comandos.TeleOpDriveCommand;
 import org.firstinspires.ftc.teamcode.Comandos.TrackGoalSpeedCommand;
 import org.firstinspires.ftc.teamcode.Subsistemas.DriveSub;
 import org.firstinspires.ftc.teamcode.Subsistemas.GoalSelectorSub;
+import org.firstinspires.ftc.teamcode.Subsistemas.HoodSub;
 import org.firstinspires.ftc.teamcode.Subsistemas.LauncherSub;
 import org.firstinspires.ftc.teamcode.Subsistemas.TurretSub;
-import org.firstinspires.ftc.teamcode.pedroPathing.Constants; // Ajusta el paquete si tu Constants esta en otro lado
+import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 
-// TeleOp comun para las dos alianzas. NO lleva @TeleOp: los que aparecen en la Driver Station
-// son TeleOpRojo y TeleOpAzul, que solo dicen su alianza y su pose inicial.
+import java.util.Locale;
+
+// Base de los TeleOps. TeleOpRojo y TeleOpAzul solo dicen su alianza y su posicion de inicio.
 //
-// Controles:
-//   Gamepad 1: sticks = conducir
-//   Gamepad 2: A             = encender / apagar el shooter
-//              B (mantener)  = centrar la torreta; al soltar vuelve a apuntar sola
-//              D-pad izq/der = correccion de punteria -1 / +1 grado
-//
-// Orden de periodic() cada ciclo (orden de creacion):
-//   DriveSub (actualiza pose) -> GoalSelectorSub (elige punto) -> TurretSub -> LauncherSub
-// Despues corren los comandos, que ya leen el punto elegido en este mismo ciclo.
+// DRIVER 1 (gamepad1) - chasis:
+//   Stick izq: avanzar / lado     Stick der (X): girar     (ROBOT-CENTRIC, matematicas propias)
+//   Al soltar los sticks el robot frena. Pedro SOLO actualiza la pose.
+// DRIVER 2 (gamepad2) - mecanismos:
+//   A            : prende / apaga el shooter
+//   B (mantener) : centra la torreta (0 grados)
+//   D-pad izq/der: corrige la punteria -1 / +1 grado
+// Lo automatico: torreta apunta sola, velocidad y hood segun la distancia, objetivo mas cercano,
+// disparo en movimiento (si GoalSelectorSub.SOTM_ENABLED = true) y aviso cuando el shooter esta LISTO.
 @Configurable
 public abstract class TeleOpBase extends CommandOpMode {
-
-    public static boolean FIELD_CENTRIC = false; // true = field-centric; false = robot-centric
 
     protected DriveSub drive;
     protected GoalSelectorSub goals;
     protected TurretSub turret;
     protected LauncherSub launcher;
-    protected GamepadEx driver, operator;
+    protected HoodSub hood;
+    protected GamepadEx driver1, driver2;
 
-    protected abstract GoalSelectorSub.Alliance getAlliance(); // Cada TeleOp dice su alianza
-    protected abstract Pose getStartPose(); // Y donde empieza el robot
+    protected abstract Pose getStartPose();                    // Donde empieza el robot
+    protected abstract GoalSelectorSub.Alliance getAlliance(); // RED o BLUE
 
     @Override
-    public void initialize() { // Corre una vez al presionar INIT
-        super.reset(); // Scheduler limpio ANTES de crear subsistemas
-
-        for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) { // Bulk caching
-            hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
+    public void initialize() {
+        super.reset();
+        for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
+            hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO); // Lee todos los sensores de una vez
         }
 
-        // ---------- Subsistemas (EL ORDEN IMPORTA) ----------
-        Follower follower = Constants.createFollower(hardwareMap); // Usa el nombre que tenga tu Constants
-        follower.setPose(getStartPose());
-        follower.update();
+        // ---------- Subsistemas (EN ESTE ORDEN: primero el chasis para que la pose este al dia) ----------
+        Follower follower = Constants.createFollower(hardwareMap);
+        drive = new DriveSub(hardwareMap, follower);
+        drive.setPose(getStartPose());
+        goals = new GoalSelectorSub(drive::getPose, getAlliance());
+        turret = new TurretSub(hardwareMap, "TurretMotor");
+        launcher = new LauncherSub(hardwareMap, "shooter", "shooter2");
+        hood = new HoodSub(hardwareMap, "hood");
 
-        drive = new DriveSub(follower); // 1) Pose
-        goals = new GoalSelectorSub(drive::getPose, getAlliance()); // 2) Punto a apuntar
-        turret = new TurretSub(hardwareMap, "TurretMotor"); // 3) Torreta
-        launcher = new LauncherSub(hardwareMap, "shooter", "shooter2"); // 4) Shooter
+        driver1 = new GamepadEx(gamepad1);
+        driver2 = new GamepadEx(gamepad2);
 
-        // ---------- Gamepads ----------
-        driver = new GamepadEx(gamepad1);
-        operator = new GamepadEx(gamepad2);
-
-        // ---------- Default commands: lo que hace cada subsistema cuando nadie mas lo usa ----------
-        drive.setDefaultCommand(new TeleOpDriveCommand(
-                drive,
-                driver::getLeftY,              // Adelante / atras (GamepadEx ya lo invierte)
-                () -> -driver.getLeftX(),      // Izquierda / derecha (Pedro: +izquierda)
-                () -> -driver.getRightX(),     // Giro (Pedro: +antihorario)
-                () -> FIELD_CENTRIC));         // Se lee en vivo: se puede cambiar desde el panel
-
+        // ---------- Comandos automaticos (corren siempre) ----------
+        drive.setDefaultCommand(new TeleOpDriveCommand(drive,
+                () -> driver1.getLeftY(), () -> -driver1.getLeftX(), () -> -driver1.getRightX()));
         turret.setDefaultCommand(new AimTurretCommand(turret, goals, drive::getPose));
         launcher.setDefaultCommand(new TrackGoalSpeedCommand(launcher, goals));
+        hood.setDefaultCommand(new HoodTrackCommand(hood, goals));
 
-        // ---------- Botones ----------
-        operator.getGamepadButton(GamepadKeys.Button.A)
+        // ---------- Botones del driver 2 ----------
+        driver2.getGamepadButton(GamepadKeys.Button.A)
                 .whenPressed(LauncherCommands.toggle(launcher));
-
-        // whenHeld: corre mientras se mantiene y se cancela al soltar. Pide TurretSub, asi que
-        // interrumpe a AimTurretCommand; al soltar, el scheduler vuelve a poner el default command.
-        operator.getGamepadButton(GamepadKeys.Button.B)
-                .whenHeld(new RunCommand(() -> turret.setTargetAngle(0), turret));
-
-        operator.getGamepadButton(GamepadKeys.Button.DPAD_LEFT)
+        driver2.getGamepadButton(GamepadKeys.Button.B)
+                .whenHeld(new RunCommand(() -> turret.setTargetAngle(0), turret)); // Al soltar vuelve el autoapuntado
+        driver2.getGamepadButton(GamepadKeys.Button.DPAD_LEFT)
                 .whenPressed(new InstantCommand(() -> AimTurretCommand.manualAimOffsetDegrees -= 1));
-        operator.getGamepadButton(GamepadKeys.Button.DPAD_RIGHT)
+        driver2.getGamepadButton(GamepadKeys.Button.DPAD_RIGHT)
                 .whenPressed(new InstantCommand(() -> AimTurretCommand.manualAimOffsetDegrees += 1));
+
+        // ---------- Aviso: el shooter paso a LISTO -> los dos controles vibran ----------
+        new Trigger(launcher::isReady)
+                .whenActive(new InstantCommand(() -> {
+                    gamepad1.rumble(250);
+                    gamepad2.rumble(250);
+                }));
     }
 
     @Override
-    public void run() { // Corre en loop despues de PLAY
-        super.run(); // Scheduler: periodic + botones + comandos
+    public void run() {
+        super.run(); // Corre el scheduler (subsistemas, comandos y botones)
 
-        Pose pose = drive.getPose();
-        telemetry.addData("Alianza", goals.getAlliance());
-        telemetry.addData("Punto activo", goals.getCurrentGoal());
-        telemetry.addData("Punto (x, y)", "%.1f, %.1f", goals.getGoalX(), goals.getGoalY());
-        telemetry.addData("Distancia al punto (in)", goals.getDistanceInches());
-        telemetry.addData("Pose X (in)", pose.x());
-        telemetry.addData("Pose Y (in)", pose.y());
-        telemetry.addData("Heading (deg)", Math.toDegrees(pose.heading()));
-        telemetry.addData("Torreta angulo", turret.getCurrentAngle());
-        telemetry.addData("Torreta objetivo", turret.getTargetAngle());
-        telemetry.addData("Torreta lista", turret.isAtTarget());
-        telemetry.addData("Offset punteria", AimTurretCommand.manualAimOffsetDegrees);
-        telemetry.addData("Shooter activo", launcher.isShooterRunning());
-        telemetry.addData("Vel objetivo", launcher.getTargetTicksPerSec());
-        telemetry.addData("Vel actual", launcher.getTicksPerSec());
-        telemetry.addData("Error vel", launcher.getTicksPerSecError());
-        telemetry.addData("Potencia shooter", launcher.getAppliedPower());
-        telemetry.addData("Shooter listo", launcher.isReady());
+        Pose p = drive.getPose();
+        telemetry.addData("Alianza", getAlliance());
+        telemetry.addData("Pose", "x %.1f  y %.1f  h %.1f°", p.x(), p.y(), Math.toDegrees(p.heading()));
+        telemetry.addData("Objetivo", "%d  distancia %.1f in", goals.getCurrentGoal(), goals.getDistanceInches());
+        telemetry.addData("SOTM", GoalSelectorSub.SOTM_ENABLED
+                ? String.format(Locale.US, "ON  adelanto %.1f°", goals.getLeadAngleDegrees()) : "off");
+        telemetry.addData("Torreta", "%.1f° -> %.1f°  (offset %.0f°)",
+                turret.getCurrentAngle(), turret.getTargetAngle(), AimTurretCommand.manualAimOffsetDegrees);
+        telemetry.addData("Shooter", launcher.isShooterRunning()
+                ? (launcher.isReady() ? "LISTO" : "ACELERANDO") : "APAGADO");
+        telemetry.addData("Velocidad", "%.0f / %.0f ticks/s", launcher.getTicksPerSec(), launcher.getTargetTicksPerSec());
+        telemetry.addData("Hood", "%.1f°", hood.getLaunchAngleDeg());
+        telemetry.addData("Voltaje", "%.2f V", launcher.getVoltaje());
         telemetry.update();
     }
 }
