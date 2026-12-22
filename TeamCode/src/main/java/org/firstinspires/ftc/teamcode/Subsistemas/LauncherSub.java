@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.Subsistemas; // Carpeta donde vive este archivo
 
+
 import com.bylazar.configurables.annotations.Configurable; // Variables static editables desde el panel
 import com.qualcomm.robotcore.hardware.HardwareMap; // Para buscar los motores
 import com.qualcomm.robotcore.hardware.VoltageSensor; // Lee el voltaje de la pila
@@ -17,17 +18,8 @@ import com.seattlesolvers.solverslib.util.MathUtils; // clamp
 // El flywheel nunca se detiene: apagado = gira a velocidad minima (idlePower).
 // Unidades: velocidad en ticks por segundo; distancia en PULGADAS (las mismas de Pedro).
 //
-// Que hace el PIDF aqui:
-//   error = objetivo - medido
-//   salida = kP*error + kI*(suma de errores) + kD*(cambio del error) + kF*objetivo
-// Se crea como PIDFController(kP, 0, 0, 0), o sea kI = kD = kF = 0, asi que solo queda la parte P:
-//   correccion = kP * (velocidadObjetivo - velocidadActual)   [ticks/s]
-// Y no se usa sola: la potencia final es feedforward + correccion P:
-//   potencia = kS*signo(objetivo) + kV*objetivo + kP*(objetivo - actual)
-// Despues se multiplica por la compensacion de voltaje:
-//   potencia = potencia * (VOLTAJE_REFERENCIA / voltajeActual)
-// Ejemplo: objetivo 1000 ticks/s con kV = 0.000455 -> feedforward 0.455. Si la velocidad real es 950,
-// el error es 50 y la correccion es 0.0085 * 50 = 0.425.
+// Control: potencia = kS*signo(objetivo) + kV*objetivo + kP*(objetivo - actual)
+// y despues la compensacion de voltaje: potencia *= VOLTAJE_REFERENCIA / voltajeActual
 @Configurable
 public class LauncherSub extends SubsystemBase {
 
@@ -43,7 +35,7 @@ public class LauncherSub extends SubsystemBase {
 
     // ---------- Compensacion de voltaje ----------
     public static boolean VOLTAGE_COMP = true; // true = compensa la pila baja
-    public static double VOLTAJE_REFERENCIA = 13.0; // Voltaje con el que calibraron kP, kV y la tabla
+    public static double VOLTAJE_REFERENCIA = 13.5; // Voltaje con el que calibraron las ganancias y la tabla
     public static double VOLTAGE_READ_MS = 500; // Lee el voltaje cada 0.5 s (leerlo cada ciclo hace lento el codigo)
 
     // MODO PRUEBA DE POTENCIA (solo para medir kS y kV): manda TEST_POWER fija, sin control.
@@ -98,11 +90,11 @@ public class LauncherSub extends SubsystemBase {
         double potencia;
         if (!shooterRunning) { // Shooter apagado: gira a la potencia minima
             potencia = idlePower;
-        } else { // Shooter encendido: feedforward + correccion P (TU CONTROL ORIGINAL)
+        } else { // Shooter encendido: feedforward + PIDF
             double feedForward = kS * Math.signum(targetTicksPerSec) + kV * targetTicksPerSec;
             flywheelController.setP(kP); // Actualiza kP cada ciclo (ajustable en vivo)
-            double feedback = flywheelController.calculate(currentTicksPerSec, targetTicksPerSec);
-            potencia = feedForward + feedback;
+            flywheelController.setSetPoint(targetTicksPerSec);
+            potencia = feedForward + flywheelController.calculate(currentTicksPerSec);
         }
 
         // Compensacion de voltaje ANTES del limite, para que nunca pase de 1
@@ -161,7 +153,8 @@ public class LauncherSub extends SubsystemBase {
     private static final double TABLE_MAX_IN = 138; // Igual a la ultima distancia de la tabla
 
     public static double flywheelSpeed(double goalDistIn) {
-        return SPEED_TABLE.get(MathUtils.clamp(goalDistIn, TABLE_MIN_IN, TABLE_MAX_IN));
+        // El margen de 0.01 evita pedir justo los extremos de la tabla (InterpLUT puede lanzar error)
+        return SPEED_TABLE.get(MathUtils.clamp(goalDistIn, TABLE_MIN_IN + 0.01, TABLE_MAX_IN - 0.01));
     }
 
     // ---------- Telemetria ----------
